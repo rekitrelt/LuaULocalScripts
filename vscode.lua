@@ -1,58 +1,45 @@
-task.spawn(function()
-	if not game:IsLoaded() then game.Loaded:Wait() end
+spawn(function()
+	repeat task.wait() until game:IsLoaded()
+	
+	local lp = game.Players.LocalPlayer
+	local SMethod = (WebSocket and WebSocket.connect)
+	
+	if not SMethod then return lp:Kick("Executor is too shitty.") end
+	
+	local Main = function()
+	WebSocket = SMethod("ws://localhost:9000/")
+    	local Closed = false
 
-	local Players = game:GetService("Players")
-	local HttpService = game:GetService("HttpService")
-	local lp = Players.LocalPlayer
+	if not WebSocket then return end
 
-	local wsLib = WebSocket or websocket or Websocket or (syn and syn.websocket)
-	if not (wsLib and wsLib.connect) then
-		return lp:Kick("Executor is too shitty.")
-	end
+	WebSocket:Send(game.HttpService:JSONEncode({
+		Method= "Authorization",
+		Name= lp.Name
+	}))
 
-	-- 127.0.0.1, not localhost: localhost can resolve to IPv6 ::1
-	-- while your server is only listening on IPv4 127.0.0.1
-	local URL = "ws://127.0.0.1:9000/"
+	WebSocket.OnMessage:Connect(function(Unparsed)
+		local Parsed= game.HttpService:JSONDecode(Unparsed)
 
-	while true do
-		local ok, ws = pcall(wsLib.connect, URL)
+		if (Parsed.Method == "Execute") then
+			local FFunction, Error= loadstring(Parsed.Data)
 
-		if not ok or not ws then
-			warn("websocket fail:", ws) -- ws is the error here
-			task.wait(1)
-			continue
+			if Error then return WebSocket:Send(game.HttpService:JSONEncode({
+				Method= "Error",
+				Message= Error
+			}))end
+			spawn(FFunction)
 		end
+	end)
 
-		print("websocket connected")
-
-		-- handlers BEFORE Send, or a fast server reply races past you
-		ws.OnMessage:Connect(function(raw)
-			local okDecode, parsed = pcall(function()
-				return HttpService:JSONDecode(raw)
-			end)
-			if not okDecode or type(parsed) ~= "table" then
-				return warn("bad message:", raw)
-			end
-
-			if parsed.Method == "Execute" then
-				local fn, err = loadstring(parsed.Data)
-				if not fn then
-					return ws:Send(HttpService:JSONEncode({
-						Method = "Error",
-						Message = tostring(err),
-					}))
-				end
-				task.spawn(fn)
-			end
+	WebSocket.OnClose:Connect(function()
+			Closed= true
 		end)
 
-		ws:Send(HttpService:JSONEncode({
-			Method = "Authorization",
-			Name = lp.Name,
-		}))
-
-		ws.OnClose:Wait()
-		warn("websocket closed, retrying")
-		task.wait(1)
+		repeat task.wait() until Closed
+	end
+	
+	while task.wait(1) do
+		local Success, Error = pcall(Main)
+		if not Success then warn("websocket fail") return end
 	end
 end)
